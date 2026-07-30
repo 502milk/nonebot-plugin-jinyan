@@ -6,6 +6,7 @@ from nonebot.adapters.onebot.v11 import Bot, Event, GroupMessageEvent, Message, 
 from nonebot.adapters.onebot.v11.exception import ActionFailed
 from nonebot.matcher import Matcher
 from nonebot.plugin import PluginMetadata
+from nonebot.rule import Rule
 
 from .config import Config, load_config
 from .service import MuteService, parse_duration
@@ -22,13 +23,17 @@ __plugin_meta__ = PluginMetadata(
 config = load_config()
 service = MuteService(config)
 
-group_command = on_message(priority=20, block=False)
-group_notice = on_notice(priority=20, block=False)
-
 BAN_TEXT_RE = re.compile(r"^禁言\s+(.+)$", re.IGNORECASE)
 UNBAN_TEXT_RE = re.compile(r"^(?:解禁|解除禁言|取消禁言)$", re.IGNORECASE)
 WHOLE_BAN_COMMANDS = {"全体禁言", "全员禁言"}
 WHOLE_UNBAN_COMMANDS = {"全体解禁", "全员解禁", "解除全体禁言"}
+NOTICE_TYPES = {"group_increase", "group_ban", "group_decrease", "group_admin"}
+NOTICE_SUB_TYPES = {"approve", "invite"}
+
+
+def _log(level: str, message: str, *args: object) -> None:
+    if logger.level(config.log_level).no <= logger.level(level).no:
+        logger.log(level, message, *args)
 
 
 def _is_superuser(bot: Bot, user_id: int) -> bool:
@@ -82,6 +87,29 @@ def _parse_group_command(message: Message) -> tuple[Literal["ban", "unban", "who
     return "ban", target_user_id, duration_seconds
 
 
+async def _is_group_command(event: Event) -> bool:
+    if not isinstance(event, GroupMessageEvent):
+        return False
+    try:
+        return _parse_group_command(event.message) is not None
+    except ValueError:
+        return True
+
+
+async def _is_relevant_group_notice(event: Event) -> bool:
+    if not isinstance(event, NoticeEvent):
+        return False
+    if getattr(event, "group_id", None) is None:
+        return False
+    notice_type = getattr(event, "notice_type", "")
+    sub_type = getattr(event, "sub_type", "")
+    return notice_type in NOTICE_TYPES or sub_type in NOTICE_SUB_TYPES
+
+
+group_command = on_message(Rule(_is_group_command), priority=20, block=False)
+group_notice = on_notice(Rule(_is_relevant_group_notice), priority=20, block=False)
+
+
 @group_command.handle()
 async def handle_group_command(bot: Bot, event: Event, matcher: Matcher) -> None:
     if not isinstance(event, GroupMessageEvent):
@@ -117,8 +145,9 @@ async def handle_group_command(bot: Bot, event: Event, matcher: Matcher) -> None
         await service.mute_member(bot, event.group_id, target_user_id, duration_seconds)
         await matcher.finish()
     except ActionFailed as exc:
-        logger.warning(
-            "执行群禁言命令失败，group_id={}, user_id={}, action={}, error={}",
+        _log(
+            "WARNING",
+            "群禁言命令失败 group={} user={} action={} error={}",
             event.group_id,
             target_user_id,
             action,
@@ -161,7 +190,7 @@ driver = get_driver()
 @driver.on_startup
 async def startup_plugin() -> None:
     await service.startup()
-    logger.info("nonebot_plugin_jinyan 已启动，数据文件: {}", config.data_path)
+    _log("INFO", "nonebot_plugin_jinyan started data={}", config.data_path)
 
 
 @driver.on_shutdown

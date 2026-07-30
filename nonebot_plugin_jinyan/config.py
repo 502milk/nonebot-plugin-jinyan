@@ -11,6 +11,12 @@ class Config(BaseModel):
     jinyan_allow_group_owner: bool = True
     jinyan_check_interval: int = 60
     jinyan_mute_tolerance: int = 90
+    jinyan_log_level: str = "INFO"
+
+    @property
+    def log_level(self) -> str:
+        level = self.jinyan_log_level.upper()
+        return level if level in {"TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"} else "INFO"
 
     @property
     def data_path(self) -> Path:

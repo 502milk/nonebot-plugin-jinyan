@@ -11,6 +11,16 @@ from nonebot.adapters.onebot.v11.exception import ActionFailed
 from .config import Config
 from .store import JsonStore, MuteRecord
 
+LOG_LEVEL_ORDER = {
+    "TRACE": 0,
+    "DEBUG": 1,
+    "INFO": 2,
+    "SUCCESS": 3,
+    "WARNING": 4,
+    "ERROR": 5,
+    "CRITICAL": 6,
+}
+
 MAX_MUTE_SECONDS = 30 * 24 * 60 * 60
 
 UNIT_SECONDS = {
@@ -80,6 +90,12 @@ class MuteService:
         self.config = config
         self.store = JsonStore(config.data_path)
         self._watch_task: asyncio.Task | None = None
+
+    def _log(self, level: str, message: str, *args: object) -> None:
+        current = LOG_LEVEL_ORDER.get(self.config.log_level, LOG_LEVEL_ORDER["INFO"])
+        target = LOG_LEVEL_ORDER.get(level.upper(), LOG_LEVEL_ORDER["INFO"])
+        if target >= current:
+            logger.log(level.upper(), message, *args)
 
     async def startup(self) -> None:
         await self.store.load()
@@ -151,12 +167,7 @@ class MuteService:
             except ActionFailed:
                 continue
             except Exception as exc:
-                logger.warning(
-                    "同步群 %s 用户 %s 的禁言状态时出现异常: %s",
-                    record.group_id,
-                    record.user_id,
-                    exc,
-                )
+                self._log("WARNING", "同步失败 group={} user={} error={}", record.group_id, record.user_id, exc)
                 return
 
     async def _watch_loop(self) -> None:
@@ -165,7 +176,7 @@ class MuteService:
             try:
                 await self.sync_all()
             except Exception as exc:
-                logger.warning("禁言观测循环异常: %s", exc)
+                self._log("WARNING", "观测循环异常 error={}", exc)
             await asyncio.sleep(max(self.config.jinyan_check_interval, 10))
 
     async def _renew_if_due(self, bot: Bot, record: MuteRecord) -> None:
